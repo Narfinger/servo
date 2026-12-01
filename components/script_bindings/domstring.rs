@@ -539,10 +539,57 @@ impl TracedDOMString {
         self.str()
     }
 
+    pub fn str_view_without_convert(&self) -> StringView<'_> {
+        if !self.is_ascii() {
+            return self.str();
+        }
+
+        let inner = self.0.borrow();
+        StringView(Ref::map(inner, |inner| match inner {
+            DOMStringType::Rust(s) => s.as_str(),
+            DOMStringType::JSString(heap) => unsafe {
+                assert!(
+                    encoding_rs::mem::is_ascii(get_latin1_string_bytes(
+                        heap,
+                        Runtime::get().expect("FOO"),
+                    )),
+                    "GOT NON ASCII STRING"
+                );
+                str::from_utf8_unchecked(get_latin1_string_bytes(
+                    heap,
+                    Runtime::get().expect("FOO"),
+                ))
+            },
+            #[cfg(test)]
+            DOMStringType::Latin1Vec(items) => todo!(),
+            DOMStringType::RustStatic(_) => todo!(),
+            DOMStringType::Atom(atom_types) => todo!(),
+        }))
+    }
+
     /// # Safety:
     ///
     /// This is only allowed to be called from layout as this is not safe across GC boundaries, or if the any call to `ensure_rust_string` happens.
     pub unsafe fn str_slice_for_layout(&self, runtime: NonNull<mozjs::jsapi::JSContext>) -> &str {
+        panic!("This obviously doesn't work as is_ascii is using the local runtime");
+        if !self.is_ascii() {
+            // If not ascii just give up and convert because encoding_rs does an alocation anyway
+            let mut s = self.0.borrow_mut();
+            let mut new_string = if let DOMStringType::JSString(rooted_traceable_box) = &*s {
+                Some(unsafe {
+                    jsstr_to_string(
+                        &js::context::JSContext::from_ptr(runtime),
+                        NonNull::new(rooted_traceable_box.get()).unwrap(),
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some(new_string) = new_string.take() {
+                *s = DOMStringType::Rust(new_string)
+            }
+        }
+
         // This is to avoid borrowing.
         let ptr = self.0.as_ptr();
 
@@ -550,7 +597,9 @@ impl TracedDOMString {
             match &*ptr {
                 DOMStringType::Rust(s) => s.as_str(),
                 DOMStringType::JSString(heap) => {
-                    log::error!("FOR LAYOUT JSSTRING");
+                    if get_latin1_string_bytes(heap, runtime).is_ascii() {
+                        log::error!("FOR LAYOUT JSSTRING");
+                    }
                     str::from_utf8_unchecked(get_latin1_string_bytes(heap, runtime))
                 },
                 #[cfg(test)]

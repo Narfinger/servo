@@ -135,12 +135,14 @@ impl HTMLStyleElement {
         let doc = self.owner_document();
         let global = &self.owner_global();
         if global.call_on_csp_list(|csp_list| {
+            let child_text_content = node.child_text_content();
+            let content = child_text_content.str_view_without_convert();
             csp_list.should_elements_inline_type_behavior_be_blocked(
                 cx,
                 global,
                 self.upcast(),
                 InlineCheckType::Style,
-                &node.child_text_content().str(),
+                &*content,
                 doc.get_current_parser_line(),
             )
         }) {
@@ -158,8 +160,10 @@ impl HTMLStyleElement {
         // to avoid reedundant parsing of the style sheets. Additionally, the cache hit rate of
         // stylo's `CascadeDataCache` can now be significantly improved. When shared `StylesheetContents`
         // is modified, copy-on-write will occur, see `CSSStyleSheet::will_modify`.
+        //let data = data.str_view_without_convert();
+        let data = data.str_view_without_convert();
         let (cache_key, contents) = StylesheetContentsCache::get_or_insert_with(
-            &data.str(),
+            &data,
             &shared_lock,
             UrlExtraData(doc.base_url().get_arc()),
             doc.quirks_mode(),
