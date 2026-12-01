@@ -6,6 +6,7 @@
 #![deny(missing_docs)]
 
 use std::fmt::Debug;
+use std::ptr::NonNull;
 
 use atomic_refcell::AtomicRef;
 use net_traits::image_cache::Image;
@@ -179,7 +180,7 @@ pub trait LayoutNode<'dom>: Copy + Debug + NodeInfo + Send + Sync {
     /// # Panics
     ///
     /// This method will panic if called on a node that is not a DOM text node.
-    fn text_content(self) -> AtomicRef<'dom, str>;
+    fn text_content(self, runtime: NonNull<js::jsapi::JSContext>) -> AtomicRef<'dom, str>;
 
     /// For a text node, returns which range of this text is part of the document selection
     ///

@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 use std::cell::LazyCell;
 use std::ops::Deref;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -940,7 +941,10 @@ pub(crate) fn process_scroll_container_query(
 }
 
 /// <https://html.spec.whatwg.org/multipage/#get-the-text-steps>
-pub fn get_the_text_steps(node: ServoLayoutNode<'_>) -> String {
+pub fn get_the_text_steps(
+    node: ServoLayoutNode<'_>,
+    runtime: NonNull<js::jsapi::JSContext>,
+) -> String {
     // Step 1: If element is not being rendered or if the user agent is a non-CSS user agent, then
     // return element's descendant text content.
     // This is taken care of in HTMLElement code
@@ -953,7 +957,7 @@ pub fn get_the_text_steps(node: ServoLayoutNode<'_>) -> String {
     let mut state = Default::default();
     for child in node.dom_children() {
         // Step 1: Let current be the list resulting in running the rendered text collection steps with node.
-        let mut current = rendered_text_collection_steps(child, &mut state);
+        let mut current = rendered_text_collection_steps(child, &mut state, runtime);
         // Step 2: For each item item in current, append item to results.
         results.append(&mut current);
     }
@@ -1032,6 +1036,7 @@ impl Default for RenderedTextCollectionState {
 fn rendered_text_collection_steps(
     node: ServoLayoutNode<'_>,
     state: &mut RenderedTextCollectionState,
+    runtime: NonNull<js::jsapi::JSContext>,
 ) -> Vec<InnerOrOuterTextItem> {
     // Step 1. Let items be the result of running the rendered text collection
     // steps with each child node of node in tree order,
@@ -1133,7 +1138,7 @@ fn rendered_text_collection_steps(
                     }
                 }
 
-                let text_content = node.text_content();
+                let text_content = node.text_content(runtime);
 
                 let white_space_collapse = style.get_white_space_collapse();
                 let preserve_whitespace =
@@ -1208,7 +1213,7 @@ fn rendered_text_collection_steps(
                 // If we don't have a parent element then there's no style data available,
                 // in this (pretty unlikely) case we just return the Text fragment as is.
                 items.push(InnerOrOuterTextItem::Text(Cow::Owned(
-                    node.text_content().deref().into(),
+                    node.text_content(runtime).deref().into(),
                 )));
             }
         },
@@ -1240,7 +1245,7 @@ fn rendered_text_collection_steps(
                 // skipping all other processing.
                 // We can't just stop here since a child can override a parents visibility.
                 for child in node.dom_children() {
-                    items.append(&mut rendered_text_collection_steps(child, state));
+                    items.append(&mut rendered_text_collection_steps(child, state, runtime));
                 }
                 return items;
             }
@@ -1362,7 +1367,7 @@ fn rendered_text_collection_steps(
                     // Now we can finally iterate over all children, appending whatever
                     // they produce to items.
                     for child in node.dom_children() {
-                        items.append(&mut rendered_text_collection_steps(child, state));
+                        items.append(&mut rendered_text_collection_steps(child, state, runtime));
                     }
                 },
             }

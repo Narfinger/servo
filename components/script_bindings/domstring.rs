@@ -539,7 +539,7 @@ impl TracedDOMString {
         self.str()
     }
 
-    /// # SAFETY:
+    /// # Safety:
     ///
     /// This is only allowed to be called from layout as this is not safe across GC boundaries, or if the any call to `ensure_rust_string` happens.
     pub unsafe fn str_slice_for_layout(&self, runtime: NonNull<mozjs::jsapi::JSContext>) -> &str {
@@ -550,6 +550,7 @@ impl TracedDOMString {
             match &*ptr {
                 DOMStringType::Rust(s) => s.as_str(),
                 DOMStringType::JSString(heap) => {
+                    log::error!("FOR LAYOUT JSSTRING");
                     str::from_utf8_unchecked(get_latin1_string_bytes(heap, runtime))
                 },
                 #[cfg(test)]

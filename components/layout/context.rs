@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::collections::HashMap;
+use std::ops::Deref;
+use std::ptr::NonNull;
 use std::sync::Arc;
 
 use embedder_traits::UntrustedNodeAddress;
@@ -63,6 +65,35 @@ pub(crate) struct LayoutContext<'a> {
 
     /// The device dimensions on which this layout is running, in device pixels.
     pub device_size: Size2D<f32, DevicePixel>,
+    pub runtime: MyRuntime,
+}
+
+pub struct MyRuntime {
+    runtime: NonNull<js::jsapi::JSContext>,
+}
+
+impl MyRuntime {
+    pub fn get(&self) -> NonNull<js::jsapi::JSContext> {
+        self.runtime
+    }
+}
+
+#[expect(unsafe_code)]
+unsafe impl Send for MyRuntime {}
+#[expect(unsafe_code)]
+unsafe impl Sync for MyRuntime {}
+
+impl Deref for MyRuntime {
+    type Target = NonNull<js::jsapi::JSContext>;
+    fn deref(&self) -> &Self::Target {
+        &self.runtime
+    }
+}
+
+impl From<NonNull<js::jsapi::JSContext>> for MyRuntime {
+    fn from(value: NonNull<js::jsapi::JSContext>) -> Self {
+        MyRuntime { runtime: value }
+    }
 }
 
 impl LayoutContext<'_> {

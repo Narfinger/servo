@@ -188,7 +188,7 @@ fn traverse_children_of<'dom>(
     for child in parent_element_info.node.flat_tree_children() {
         if child.is_text_node() {
             let info = NodeAndStyleInfo::new(child, child.style(&context.style_context));
-            handler.handle_text(&info, child.text_content().into());
+            handler.handle_text(&info, child.text_content(context.runtime.get()).into());
         } else if child.is_element() {
             traverse_element(child, context, handler);
         }

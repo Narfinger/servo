@@ -114,7 +114,6 @@ impl<'dom> LayoutElement<'dom> for ServoLayoutElement<'dom> {
         ServoLayoutNode {
             node: self.element.upcast(),
             pseudo_element_chain: self.pseudo_element_chain,
-            runtime: self.runtime,
         }
     }
 

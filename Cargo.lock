@@ -8825,6 +8825,7 @@ dependencies = [
  "kurbo",
  "log",
  "malloc_size_of_derive",
+ "mozjs",
  "num-derive",
  "num-traits",
  "once_cell",

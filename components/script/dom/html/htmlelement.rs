@@ -7,7 +7,7 @@ use std::rc::Rc;
 use dom_struct::dom_struct;
 use html5ever::{LocalName, Prefix, QualName, local_name, ns};
 use js::context::{JSContext, NoGC};
-use js::rust::HandleObject;
+use js::rust::{HandleObject, Runtime};
 use layout_api::{QueryMsg, ScrollContainerQueryFlags, ScrollContainerResponse};
 use rustc_hash::FxHashSet;
 use script_bindings::callback::RootedCallback;
@@ -201,9 +201,10 @@ impl HTMLElement {
         }
 
         window.layout_reflow(cx, QueryMsg::ElementInnerOuterTextQuery);
-        let text = window
-            .layout()
-            .query_element_inner_outer_text(node.to_trusted_node_address());
+        let text = window.layout().query_element_inner_outer_text(
+            node.to_trusted_node_address(),
+            Runtime::get().expect("FOO"),
+        );
 
         DOMString::from(text)
     }

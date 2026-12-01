@@ -7,6 +7,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Debug;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
@@ -21,6 +22,7 @@ use euclid::{Point2D, Rect, Scale, Size2D};
 use fonts::{FontContext, FontContextWebFontMethods};
 use fonts_traits::{StylesheetWebFontLoadFinishedCallback, WebFontSetDifference};
 use icu_locale_core::subtags::Language;
+use js::rust::Runtime;
 use layout_api::{
     AccessibilityActionRequest, AccessibilityDamage, AxesOverflow, BoxAreaType, CSSPixelRectVec,
     ContainerTimingRecord, DangerousStyleNode, HitTestFlags, HitTestResult, IFrameSizes, Layout,
@@ -492,10 +494,14 @@ impl Layout for LayoutThread {
     }
 
     #[servo_tracing::instrument(skip_all)]
-    fn query_element_inner_outer_text(&self, node: layout_api::TrustedNodeAddress) -> String {
+    fn query_element_inner_outer_text(
+        &self,
+        node: layout_api::TrustedNodeAddress,
+        runtime: NonNull<js::jsapi::JSContext>,
+    ) -> String {
         with_layout_state(|| {
             let node = unsafe { ServoLayoutNode::new(&node) };
-            get_the_text_steps(node)
+            get_the_text_steps(node, runtime)
         })
     }
     #[servo_tracing::instrument(skip_all)]
@@ -1382,6 +1388,7 @@ impl LayoutThread {
             parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
             parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
             device_size: reflow_request.viewport_details.device_size.cast_unit(),
+            runtime: Runtime::get().expect("FOO").into(),
         };
 
         let restyle = reflow_request
