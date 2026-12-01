@@ -21,6 +21,7 @@ use euclid::default::Size2D;
 use euclid::{Point2D, Rect};
 use html5ever::serialize::HtmlSerializer;
 use html5ever::{Namespace, Prefix, QualName, ns, serialize as html_serialize};
+use itertools::Itertools;
 use js::context::{JSContext, NoGC};
 use js::jsapi::JSObject;
 use js::rust::HandleObject;
@@ -3582,7 +3583,8 @@ impl Node {
 
     /// <https://html.spec.whatwg.org/multipage/#child-text-content>
     pub(crate) fn child_text_content(&self) -> DOMString {
-        Node::collect_text_contents(self.children())
+        let content = Node::collect_text_contents(self.children());
+        content
     }
 
     /// <https://html.spec.whatwg.org/multipage/#descendant-text-content>
@@ -3593,13 +3595,24 @@ impl Node {
     pub(crate) fn collect_text_contents<T: Iterator<Item = DomRoot<Node>>>(
         iterator: T,
     ) -> DOMString {
-        let mut content = String::new();
-        for node in iterator {
-            if let Some(text) = node.downcast::<Text>() {
-                content.push_str(&text.upcast::<CharacterData>().data().str());
-            }
-        }
-        DOMString::from(content)
+        iterator
+            .filter_map(|node| {
+                node.downcast::<Text>().map(|node| {
+                    log::error!("SINGLE");
+                    Dom::from_ref(node)
+                })
+            })
+            .exactly_one()
+            .map(|text| text.upcast::<CharacterData>().data().clone().root())
+            .unwrap_or_else(|iterator| {
+                let mut content = String::new();
+                for node in iterator {
+                    if let Some(text) = node.downcast::<Text>() {
+                        content.push_str(&text.upcast::<CharacterData>().data().str());
+                    }
+                }
+                DOMString::from(content)
+            })
     }
 
     /// <https://dom.spec.whatwg.org/#string-replace-all>
