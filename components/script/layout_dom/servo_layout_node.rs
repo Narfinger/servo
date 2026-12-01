@@ -6,6 +6,7 @@
 #![deny(missing_docs)]
 
 use std::fmt;
+use std::ptr::NonNull;
 
 use atomic_refcell::AtomicRef;
 use layout_api::{
@@ -54,6 +55,8 @@ pub struct ServoLayoutNode<'dom> {
     pub(super) node: LayoutDom<'dom, Node>,
     /// The possibly nested [`PseudoElementChain`] for this node.
     pub(super) pseudo_element_chain: PseudoElementChain,
+
+    pub(super) runtime: NonNull<js::jsapi::JSContext>,
 }
 
 /// Those are supposed to be sound, but they aren't because the entire system
@@ -111,6 +114,7 @@ impl<'dom> From<LayoutDom<'dom, Node>> for ServoLayoutNode<'dom> {
         Self {
             node,
             pseudo_element_chain: Default::default(),
+            runtime: node.runtime,
         }
     }
 }
@@ -145,6 +149,7 @@ impl<'dom> LayoutNode<'dom> for ServoLayoutNode<'dom> {
             Some(ServoLayoutNode {
                 pseudo_element_chain,
                 node: self.node,
+                runtime: self.runtime,
             })
         } else {
             unsafe { self.dangerous_flat_tree_parent() }

@@ -28,6 +28,7 @@ use std::cell::OnceCell;
 use std::default::Default;
 use std::hash::{Hash, Hasher};
 use std::mem;
+use std::ptr::NonNull;
 
 use js::jsapi::{Heap, JSObject, JSTracer, Value};
 use js::rust::HandleValue;
@@ -49,16 +50,21 @@ use crate::dom::node::Node;
 #[repr(transparent)]
 pub struct LayoutDom<'dom, T> {
     value: &'dom T,
+    runtime: NonNull<js::jsapi::JSContext>,
 }
 
 impl LayoutDom<'_, Node> {
     /// Create a new JS-owned value wrapped from an address known to be a
     /// `Node` pointer.
-    pub(crate) unsafe fn from_trusted_node_address(inner: TrustedNodeAddress) -> Self {
+    pub(crate) unsafe fn from_trusted_node_address(
+        inner: TrustedNodeAddress,
+        runtime: NonNull<js::jsapi::JSContext>,
+    ) -> Self {
         assert_in_layout();
         let TrustedNodeAddress(addr) = inner;
         LayoutDom {
             value: unsafe { &*(addr as *const Node) },
+            runtime,
         }
     }
 }

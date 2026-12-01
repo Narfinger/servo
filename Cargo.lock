@@ -8882,6 +8882,7 @@ dependencies = [
  "libc",
  "log",
  "malloc_size_of_derive",
+ "mozjs",
  "parking_lot",
  "rustc-hash 2.1.3",
  "selectors",

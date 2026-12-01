@@ -37,6 +37,7 @@ pub use container_timing_record::ContainerTimingRecord;
 use embedder_traits::{Cursor, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails};
 use euclid::{Point2D, Rect};
 use fonts::{FontContext, WebFontDocumentContext, WebFontSetDifference};
+use js::rust::Runtime;
 pub use largest_contentful_paint_candidate::LCPCandidate;
 pub use layout_damage::LayoutDamage;
 pub use layout_dom::{
@@ -754,7 +755,6 @@ pub struct ReflowRequestAccessibility {
 }
 
 /// Information needed for a script-initiated reflow.
-#[derive(Debug)]
 pub struct ReflowRequest {
     /// The document node.
     pub document: TrustedNodeAddress,
@@ -795,6 +795,7 @@ pub struct ReflowRequest {
     pub accessibility: Option<ReflowRequestAccessibility>,
     /// The nodes in the top layer in painting order.
     pub new_top_layer: Vec<OpaqueNode>,
+    pub runtime: Runtime,
 }
 
 impl ReflowRequest {

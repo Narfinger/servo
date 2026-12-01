@@ -50,12 +50,15 @@ const ASCII_SPACE: u8 = 0x20;
 /// guaranteed to live as long as no garbage collection operation happens. Afterwards this
 /// pointer can  point to arbitrary memory. Callers should enforce this using `NoGC`. It is
 /// essential for callers that this function not trigger a garbage collection.
-unsafe fn get_latin1_string_bytes(string: &Heap<*mut JSString>) -> &[u8] {
+unsafe fn get_latin1_string_bytes(
+    string: &Heap<*mut JSString>,
+    context: NonNull<mozjs::jsapi::JSContext>,
+) -> &[u8] {
     debug_assert!(!string.get().is_null());
     let mut length = 0;
     unsafe {
         let chars = JS_GetLatin1StringCharsAndLength(
-            Runtime::get().expect("JS runtime has shut down").as_ptr(),
+            context.as_ptr(),
             ptr::null(),
             string.get(),
             &mut length,
@@ -183,7 +186,10 @@ impl DOMStringType {
         match self {
             DOMStringType::Rust(s) => s.as_bytes(),
             DOMStringType::JSString(rooted_traceable_box) => unsafe {
-                get_latin1_string_bytes(rooted_traceable_box)
+                get_latin1_string_bytes(
+                    rooted_traceable_box,
+                    Runtime::get().expect("JS runtime has shut down"),
+                )
             },
             #[cfg(test)]
             DOMStringType::Latin1Vec(items) => items,
@@ -533,9 +539,10 @@ impl TracedDOMString {
         self.str()
     }
 
-    /// SAFETY:
+    /// # SAFETY:
+    ///
     /// This is only allowed to be called from layout as this is not safe across GC boundaries, or if the any call to `ensure_rust_string` happens.
-    pub unsafe fn str_slice_for_layout(&self) -> &str {
+    pub unsafe fn str_slice_for_layout(&self, runtime: NonNull<mozjs::jsapi::JSContext>) -> &str {
         // This is to avoid borrowing.
         let ptr = self.0.as_ptr();
 
@@ -543,7 +550,7 @@ impl TracedDOMString {
             match &*ptr {
                 DOMStringType::Rust(s) => s.as_str(),
                 DOMStringType::JSString(heap) => {
-                    str::from_utf8_unchecked(get_latin1_string_bytes(heap))
+                    str::from_utf8_unchecked(get_latin1_string_bytes(heap, runtime))
                 },
                 #[cfg(test)]
                 DOMStringType::Latin1Vec(items) => unsafe { str::from_utf8_unchecked(&items) },
