@@ -11,6 +11,7 @@ use js::rust::HandleObject;
 use rustc_hash::FxHashMap;
 use script_bindings::callback::{OwnerWindow, RootedCallback, TracedCallback};
 use script_bindings::cell::DomRefCell;
+use script_bindings::domstring::TracedDOMString;
 use script_bindings::reflector::{Reflector, reflect_dom_object_with_proto};
 use style::attr::AttrValue;
 
@@ -43,7 +44,7 @@ pub(crate) enum Mutation<'a> {
         old_value: Option<&'a AttrValue>,
     },
     CharacterData {
-        old_value: atomic_refcell::AtomicRef<'a, String>,
+        old_value: atomic_refcell::AtomicRef<'a, TracedDOMString>,
     },
     ChildList {
         added: Option<&'a [&'a Node]>,
@@ -180,8 +181,7 @@ impl MutationObserver {
                         let mo = registered.observer.as_rooted();
                         if registered.options.character_data_old_value {
                             // 3.2.3 ... type is "characterData" and options["characterDataOldValue"] is true
-                            interested_observers
-                                .insert(mo, Some(DOMString::from(old_value.as_str())));
+                            //interested_observers.insert(mo, Some((*old_value).clone().traced()));
                         } else {
                             // 3.2.2 If interestedObservers[mo] does not exist, then set interestedObservers[mo] to null.
                             interested_observers.entry(mo).or_insert(None);

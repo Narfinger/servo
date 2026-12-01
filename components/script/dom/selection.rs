@@ -1556,7 +1556,7 @@ impl Node {
         if let Some(character_data) = self.downcast::<CharacterData>() {
             // TODO: ensure that each `CharacterData` holds no more than 4 GiB?
             offset
-                .to_utf16_code_units_in(AssumeUnder4GB, &character_data.data())
+                .to_utf16_code_units_in(AssumeUnder4GB, &character_data.data().str())
                 .0
         } else {
             offset.0
@@ -1570,7 +1570,7 @@ impl Node {
             if let Some(character_data) = self.downcast::<CharacterData>() {
                 // TODO: ensure that each `CharacterData` holds no more than 4 GiB?
                 Utf16CodeUnits(offset)
-                    .to_utf32_code_units_in(&character_data.data())
+                    .to_utf32_code_units_in(&character_data.data().str())
                     .0
             } else {
                 offset
@@ -1724,9 +1724,9 @@ impl<'no_gc> FlatTreeSelection<'no_gc> {
         let node: &Node = character_data.upcast();
         RangeAny::new(
             (node == &**self.start.container)
-                .then(|| Utf16CodeUnits(self.start.offset).to_utf32_code_units_in(&text)),
+                .then(|| Utf16CodeUnits(self.start.offset).to_utf32_code_units_in(&text.str())),
             (node == &**self.end.container)
-                .then(|| Utf16CodeUnits(self.end.offset).to_utf32_code_units_in(&text)),
+                .then(|| Utf16CodeUnits(self.end.offset).to_utf32_code_units_in(&text.str())),
         )
     }
 

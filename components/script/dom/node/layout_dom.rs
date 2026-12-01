@@ -14,6 +14,7 @@ use pixels::ImageMetadata;
 use script_bindings::codegen::InheritTypes::{
     ElementTypeId, HTMLElementTypeId, SVGElementTypeId, SVGGraphicsElementTypeId,
 };
+use script_bindings::domstring::TracedDOMString;
 use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_base::id::{BrowsingContextId, PipelineId};
 use servo_base::text::{RangeAny, Utf16CodeUnits, Utf32CodeUnits};
@@ -240,7 +241,7 @@ impl<'dom> LayoutDom<'dom, Node> {
         self.is_single_line_text_inner_editor() || is_single_line_text_inner_placeholder
     }
 
-    pub(crate) fn text_content(self) -> AtomicRef<'dom, str> {
+    pub(crate) fn text_content(self) -> AtomicRef<'dom, TracedDOMString> {
         self.downcast::<Text>()
             .expect("Called LayoutDom::text_content on non-Text node!")
             .upcast()
@@ -273,10 +274,10 @@ impl<'dom> LayoutDom<'dom, Node> {
         let is_start_node = unsafe { range.start.container.to_layout() } == *self;
         let is_end_node = unsafe { range.end.container.to_layout() } == *self;
 
-        let start =
-            is_start_node.then(|| Utf16CodeUnits(range.start.offset).to_utf32_code_units_in(&text));
-        let end =
-            is_end_node.then(|| Utf16CodeUnits(range.end.offset).to_utf32_code_units_in(&text));
+        let start = is_start_node
+            .then(|| Utf16CodeUnits(range.start.offset).to_utf32_code_units_in(&text.str()));
+        let end = is_end_node
+            .then(|| Utf16CodeUnits(range.end.offset).to_utf32_code_units_in(&text.str()));
         Some(RangeAny::new(start, end))
     }
 

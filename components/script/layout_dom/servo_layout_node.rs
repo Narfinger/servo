@@ -247,7 +247,9 @@ impl<'dom> LayoutNode<'dom> for ServoLayoutNode<'dom> {
     }
 
     fn text_content(self) -> AtomicRef<'dom, str> {
-        self.node.text_content()
+        AtomicRef::map(self.node.text_content(), |domstring| unsafe {
+            domstring.str_slice_for_layout()
+        })
     }
 
     fn text_node_selection(&self) -> Option<RangeAny<Utf32CodeUnits>> {

@@ -250,7 +250,7 @@ pub(crate) fn is_allowed_child(child: NodeOrString, parent: NodeOrString) -> boo
     ) && child.as_node().is_some_and(|node| {
         // Note: cannot use `.and_then` here, since `downcast` would outlive its reference
         node.downcast::<Text>()
-            .is_some_and(|text| !text.data().bytes().all(|byte| byte == b' '))
+            .is_some_and(|text| !text.data().str().bytes().all(|byte| byte == b' '))
     }) {
         return false;
     }
@@ -1792,9 +1792,9 @@ impl Node {
             if child.is::<HTMLOListElement>() ||
                 child.is::<HTMLUListElement>() ||
                 (new_item.is_none() &&
-                    child
-                        .downcast::<Text>()
-                        .is_some_and(|text| text.data().bytes().all(|byte| byte == b' ')))
+                    child.downcast::<Text>().is_some_and(|text| {
+                        text.data().str().bytes().all(|byte| byte == b' ')
+                    }))
             {
                 // Step 3.2.1. Set new item to null.
                 new_item = None;
@@ -2082,6 +2082,7 @@ impl Node {
                 // call deleteData(end offset, 1) on end node, then continue this loop from the beginning.
                 let has_space_at_offset = text
                     .data()
+                    .str()
                     .chars()
                     .nth(end_offset as usize)
                     .is_some_and(|c| c == '\u{0020}');
@@ -2099,6 +2100,7 @@ impl Node {
                 // end node's data is a space (0x0020), false otherwise.
                 collapse_spaces = text
                     .data()
+                    .str()
                     .chars()
                     .nth(end_offset as usize)
                     .is_some_and(|c| c == '\u{0020}');
@@ -2144,7 +2146,7 @@ impl Node {
                 if let Some(text) = end_node.downcast::<Text>() &&
                     text.has_whitespace_and_has_parent_with_whitespace_preserve(
                         cx,
-                        text.data().len() as u32,
+                        text.data().str().len() as u32,
                         &[&'\u{0020}'],
                     ) &&
                     end_node.precedes_a_line_break(cx)
@@ -2202,7 +2204,13 @@ impl Node {
             // Step 10.3.1. Remove the first code unit from replacement whitespace, and let element be that code unit.
             if let Some(element) = replacement_whitespace_chars.next() {
                 // Step 10.3.2. If element is not the same as the start offsetth code unit of start node's data:
-                if start_node_as_text.data().chars().nth(start_offset as usize) != Some(element) {
+                if start_node_as_text
+                    .data()
+                    .str()
+                    .chars()
+                    .nth(start_offset as usize) !=
+                    Some(element)
+                {
                     let character_data = start_node_as_text.upcast::<CharacterData>();
                     // Step 10.3.2.1. Call insertData(start offset, element) on start node.
                     if character_data
@@ -2458,7 +2466,7 @@ impl Node {
         if !self.is::<HTMLBRElement>() &&
             !self
                 .downcast::<Text>()
-                .is_some_and(|text| text.data().as_str() == "\n")
+                .is_some_and(|text| text.data().str() == "\n")
         {
             return false;
         }

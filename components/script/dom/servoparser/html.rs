@@ -310,18 +310,18 @@ pub(crate) fn serialize_html_fragment<S: Serializer>(
 
                 NodeTypeId::CharacterData(CharacterDataTypeId::Text(_)) => {
                     let cdata = n.downcast::<CharacterData>().unwrap();
-                    serializer.write_text(&cdata.data())?;
+                    serializer.write_text(&*cdata.data().str())?;
                 },
 
                 NodeTypeId::CharacterData(CharacterDataTypeId::Comment) => {
                     let cdata = n.downcast::<CharacterData>().unwrap();
-                    serializer.write_comment(&cdata.data())?;
+                    serializer.write_comment(&cdata.data().str())?;
                 },
 
                 NodeTypeId::CharacterData(CharacterDataTypeId::ProcessingInstruction) => {
                     let pi = n.downcast::<ProcessingInstruction>().unwrap();
                     let data = pi.upcast::<CharacterData>().data();
-                    serializer.write_processing_instruction(&pi.target().str(), &data)?;
+                    serializer.write_processing_instruction(&pi.target().str(), &*data.str())?;
                 },
 
                 NodeTypeId::DocumentFragment(_) | NodeTypeId::Attr => {},

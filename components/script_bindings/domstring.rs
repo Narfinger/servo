@@ -533,6 +533,26 @@ impl TracedDOMString {
         self.str()
     }
 
+    /// SAFETY:
+    /// This is only allowed to be called from layout as this is not safe across GC boundaries, or if the any call to `ensure_rust_string` happens.
+    pub unsafe fn str_slice_for_layout(&self) -> &str {
+        // This is to avoid borrowing.
+        let ptr = self.0.as_ptr();
+
+        unsafe {
+            match &*ptr {
+                DOMStringType::Rust(s) => s.as_str(),
+                DOMStringType::JSString(heap) => {
+                    str::from_utf8_unchecked(get_latin1_string_bytes(heap))
+                },
+                #[cfg(test)]
+                DOMStringType::Latin1Vec(items) => unsafe { str::from_utf8_unchecked(&items) },
+                DOMStringType::RustStatic(s) => s,
+                DOMStringType::Atom(atom_types) => atom_types.as_ref(),
+            }
+        }
+    }
+
     /// Return the [`EncodedBytes`] of this [`DOMString`]. This returns the original encoded
     /// bytes of the string without doing any conversions.
     pub fn encoded_bytes<'a>(&'a self, no_gc: &'a NoGC) -> EncodedBytes<'a> {

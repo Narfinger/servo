@@ -9,6 +9,7 @@ use atomic_refcell::{AtomicRef, AtomicRefCell};
 use dom_struct::dom_struct;
 use js::context::JSContext;
 use script_bindings::codegen::InheritTypes::{CharacterDataTypeId, NodeTypeId, TextTypeId};
+use script_bindings::domstring::TracedDOMString;
 use servo_base::text::{AssumeUnder4GB, RangeAny, Utf16CodeUnits, Utf32CodeUnits};
 
 use crate::dom::bindings::cell::AtomicSafeBorrowMut;
@@ -35,14 +36,14 @@ use crate::dom::text::Text;
 pub(crate) struct CharacterData {
     node: Node,
     #[no_trace]
-    data: AtomicRefCell<String>,
+    data: AtomicRefCell<TracedDOMString>,
 }
 
 impl CharacterData {
     pub(crate) fn new_inherited(data: DOMString, document: &Document) -> CharacterData {
         CharacterData {
             node: Node::new_inherited(document),
-            data: AtomicRefCell::new(String::from(data)),
+            data: AtomicRefCell::new(data.traced()),
         }
     }
 
@@ -71,7 +72,7 @@ impl CharacterData {
     }
 
     #[inline]
-    pub(crate) fn data(&self) -> AtomicRef<'_, String> {
+    pub(crate) fn data(&self) -> AtomicRef<'_, TracedDOMString> {
         self.data.borrow()
     }
 
@@ -133,21 +134,21 @@ impl CharacterData {
 impl CharacterDataMethods<crate::DomTypeHolder> for CharacterData {
     /// <https://dom.spec.whatwg.org/#dom-characterdata-data>
     fn Data(&self) -> DOMString {
-        DOMString::from(self.data.borrow().clone())
+        self.data.borrow().clone().root()
     }
 
     /// <https://dom.spec.whatwg.org/#dom-characterdata-data>
     fn SetData(&self, cx: &mut JSContext, data: DOMString) {
         self.queue_mutation_record(cx);
         let old_length = self.Length();
-        *self.data.safe_borrow_mut(cx.no_gc()) = data.into();
+        *self.data.safe_borrow_mut(cx.no_gc()) = data.traced();
         self.content_changed(cx);
 
         let mut utf16_length = None;
         // TODO: ensure that DOMString’s are under 4 GiB?
         let mut lazy_length = move || {
             *utf16_length.get_or_insert_with(|| {
-                Utf16CodeUnits::length_of(AssumeUnder4GB, &self.data.borrow()).0
+                Utf16CodeUnits::length_of(AssumeUnder4GB, &self.data.borrow().str()).0
             })
         };
 
@@ -162,7 +163,7 @@ impl CharacterDataMethods<crate::DomTypeHolder> for CharacterData {
     /// <https://dom.spec.whatwg.org/#dom-characterdata-length>
     fn Length(&self) -> u32 {
         // TODO: ensure that DOMString’s are under 4 GiB?
-        Utf16CodeUnits::length_of(AssumeUnder4GB, &self.data.borrow()).0
+        Utf16CodeUnits::length_of(AssumeUnder4GB, &self.data.borrow().str()).0
     }
 
     /// <https://dom.spec.whatwg.org/#dom-characterdata-substringdata>
@@ -170,6 +171,7 @@ impl CharacterDataMethods<crate::DomTypeHolder> for CharacterData {
         let data = self.data.borrow();
         // Step 1.
         let mut substring = String::new();
+        let data = data.str();
         let remaining = match split_at_utf16_code_unit_offset(&data, offset) {
             Ok((_, astral, s)) => {
                 // As if we had split the UTF-16 surrogate pair in half
@@ -236,6 +238,7 @@ impl CharacterDataMethods<crate::DomTypeHolder> for CharacterData {
         {
             let data = self.data.borrow();
 
+            let data = data.str();
             let (prefix, replacement_before, remaining) =
                 match split_at_utf16_code_unit_offset(&data, offset) {
                     Ok((prefix, astral, remaining)) => {
@@ -283,7 +286,7 @@ impl CharacterDataMethods<crate::DomTypeHolder> for CharacterData {
             new_data.push_str(replacement_after);
             new_data.push_str(suffix);
         }
-        *self.data.safe_borrow_mut(cx.no_gc()) = new_data;
+        *self.data.safe_borrow_mut(cx.no_gc()) = new_data.into();
         self.content_changed(cx);
 
         let node = self.upcast::<Node>();
@@ -349,8 +352,8 @@ impl CharacterDataMethods<crate::DomTypeHolder> for CharacterData {
 
 impl<'dom> LayoutDom<'dom, CharacterData> {
     #[inline]
-    pub(crate) fn data_for_layout(self) -> AtomicRef<'dom, str> {
-        AtomicRef::map(self.unsafe_get().data.borrow(), |data| &**data)
+    pub(crate) fn data_for_layout(self) -> AtomicRef<'dom, TracedDOMString> {
+        self.unsafe_get().data.borrow()
     }
 }
 

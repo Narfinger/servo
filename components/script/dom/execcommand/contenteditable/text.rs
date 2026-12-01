@@ -4,6 +4,7 @@
 
 use atomic_refcell::AtomicRef;
 use js::context::JSContext;
+use script_bindings::domstring::TracedDOMString;
 use script_bindings::inheritance::Castable;
 use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
 
@@ -18,7 +19,7 @@ use crate::dom::text::Text;
 
 impl Text {
     /// <https://dom.spec.whatwg.org/#concept-cd-data>
-    pub(crate) fn data(&self) -> AtomicRef<'_, String> {
+    pub(crate) fn data(&self) -> AtomicRef<'_, TracedDOMString> {
         self.upcast::<CharacterData>().data()
     }
 
@@ -40,7 +41,7 @@ impl Text {
             return false;
         };
         let white_space_collapse = style.get_inherited_text().white_space_collapse;
-        if data
+        if data.str()
             .bytes()
             .all(|byte| matches!(byte, b'\t' | b'\n' | b'\r' | b' ')) &&
             // Note that for "normal" and "nowrap", the longhand "white-space-collapse: collapse" applies
@@ -51,7 +52,7 @@ impl Text {
         }
         // > or a Text node whose data consists only of one or more tabs (0x0009), carriage returns (0x000D),
         // > and/or spaces (0x0020), and whose parent is an Element whose resolved value for "white-space" is "pre-line".
-        data.bytes()
+        data.str().bytes()
             .all(|byte| matches!(byte, b'\t' | b'\r' | b' ')) &&
             // Note that for "pre-line", the longhand "white-space-collapse: preserve-breaks" applies
             // https://www.w3.org/TR/css-text-4/#white-space-property
@@ -156,6 +157,7 @@ impl Text {
             });
         let has_space_character = self
             .data()
+            .str()
             .chars()
             .nth(offset as usize)
             .is_some_and(|c| space_characters.contains(&&c));

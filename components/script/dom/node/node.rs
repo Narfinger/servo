@@ -3596,7 +3596,7 @@ impl Node {
         let mut content = String::new();
         for node in iterator {
             if let Some(text) = node.downcast::<Text>() {
-                content.push_str(&text.upcast::<CharacterData>().data());
+                content.push_str(&text.upcast::<CharacterData>().data().str());
             }
         }
         DOMString::from(content)
@@ -4249,7 +4249,7 @@ impl NodeMethods<crate::DomTypeHolder> for Node {
                 let sibling: DomRoot<CharacterData> =
                     DomRoot::downcast(children.next().expect("Guaranteed by the peek above"))
                         .expect("Guaranteed by check above");
-                new_data_length += sibling.data().len();
+                new_data_length += sibling.data().str().len();
                 siblings_to_merge.push(sibling);
             }
 
@@ -4261,7 +4261,7 @@ impl NodeMethods<crate::DomTypeHolder> for Node {
             // exclusive Text nodes (excluding itself), in tree order.
             let mut data = String::with_capacity(new_data_length);
             for sibling in &siblings_to_merge {
-                data.push_str(sibling.data().as_str());
+                data.push_str(&sibling.data().str());
             }
 
             // Step 4: Replace data of node with length, 0, and data.

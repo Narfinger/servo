@@ -222,6 +222,7 @@ impl HTMLElement {
                         // first non-whitespace character.
                         selected_offset = text
                             .data()
+                            .str()
                             .find(|c: char| !c.is_whitespace())
                             .unwrap_or_default() as u32;
                     }
