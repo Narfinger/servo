@@ -3598,7 +3598,7 @@ impl Node {
         iterator
             .filter_map(|node| {
                 node.downcast::<Text>().map(|node| {
-                    log::error!("SINGLE");
+                    //log::error!("SINGLE");
                     Dom::from_ref(node)
                 })
             })

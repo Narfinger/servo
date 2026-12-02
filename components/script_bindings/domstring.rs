@@ -540,7 +540,23 @@ impl TracedDOMString {
     }
 
     pub fn str_view_without_convert(&self) -> StringView<'_> {
-        if !self.is_ascii() {
+        let is_ascii = {
+            let s = self.0.borrow();
+            if let DOMStringType::JSString(heap) = &*s {
+                unsafe { get_latin1_string_bytes(heap, Runtime::get().expect("FOO")).is_ascii() }
+            } else {
+                // shorter path
+                true
+            }
+        };
+        if !is_ascii {
+            let pos = self.str().chars().position(|c| !c.is_ascii());
+            log::error!(
+                "DOING NON  ASCII {:?}, at {:?}",
+                self.str().chars().find(|c| !c.is_ascii()),
+                self.str()[pos.unwrap() - 20..pos.unwrap() + 20].to_owned()
+            );
+            //log::error!("DOING NON ASCII ({:?})", self.str());
             return self.str();
         }
 
@@ -548,13 +564,14 @@ impl TracedDOMString {
         StringView(Ref::map(inner, |inner| match inner {
             DOMStringType::Rust(s) => s.as_str(),
             DOMStringType::JSString(heap) => unsafe {
-                assert!(
-                    encoding_rs::mem::is_ascii(get_latin1_string_bytes(
-                        heap,
-                        Runtime::get().expect("FOO"),
-                    )),
-                    "GOT NON ASCII STRING"
-                );
+                //assert!(
+                //    encoding_rs::mem::is_ascii(get_latin1_string_bytes(
+                //        heap,
+                //        Runtime::get().expect("FOO"),
+                //    )),
+                //    "GOT NON ASCII STRING"
+                //);
+                //log::error!("DOING ASCII JSSTRING STRING");
                 str::from_utf8_unchecked(get_latin1_string_bytes(
                     heap,
                     Runtime::get().expect("FOO"),
@@ -607,7 +624,7 @@ impl TracedDOMString {
                 DOMStringType::Rust(s) => s.as_str(),
                 DOMStringType::JSString(heap) => {
                     if get_latin1_string_bytes(heap, runtime).is_ascii() {
-                        log::error!("FOR LAYOUT JSSTRING");
+                        //log::error!("FOR LAYOUT JSSTRING");
                     }
                     str::from_utf8_unchecked(get_latin1_string_bytes(heap, runtime))
                 },
