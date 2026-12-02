@@ -571,8 +571,17 @@ impl TracedDOMString {
     ///
     /// This is only allowed to be called from layout as this is not safe across GC boundaries, or if the any call to `ensure_rust_string` happens.
     pub unsafe fn str_slice_for_layout(&self, runtime: NonNull<mozjs::jsapi::JSContext>) -> &str {
-        panic!("This obviously doesn't work as is_ascii is using the local runtime");
-        if !self.is_ascii() {
+        let is_ascii = {
+            let s = self.0.borrow();
+            if let DOMStringType::JSString(heap) = &*s {
+                unsafe { get_latin1_string_bytes(heap, runtime).is_ascii() }
+            } else {
+                // shorter path
+                true
+            }
+        };
+
+        if !is_ascii {
             // If not ascii just give up and convert because encoding_rs does an alocation anyway
             let mut s = self.0.borrow_mut();
             let mut new_string = if let DOMStringType::JSString(rooted_traceable_box) = &*s {
