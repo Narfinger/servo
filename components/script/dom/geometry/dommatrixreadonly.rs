@@ -17,6 +17,7 @@ use js::typedarray::{Float32Array, Float64Array, HeapFloat32Array, HeapFloat64Ar
 use rustc_hash::FxHashMap;
 use script_bindings::cell::{DomRefCell, Ref};
 use script_bindings::cformat;
+use script_bindings::domstring::TracedDOMString;
 use script_bindings::reflector::{Reflector, reflect_dom_object_with_proto};
 use script_bindings::serializable::Serializable;
 use script_bindings::structuredclone::StructuredData;
@@ -897,8 +898,9 @@ impl DOMMatrixReadOnlyMethods<crate::DomTypeHolder> for DOMMatrixReadOnly {
 
         let mut to_string = |f: f64| {
             rooted!(&in(cx) let rooted_value = jsval::DoubleValue(f));
-            DOMString::from_js_string(cx, rooted_value.handle())
+            TracedDOMString::from_js_string(cx, rooted_value.handle())
                 .unwrap_or_else(|_| panic!("Pointer cannot be null"))
+                .root()
         };
 
         // Step 2. Let string be the empty string.

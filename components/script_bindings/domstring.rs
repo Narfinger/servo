@@ -18,7 +18,7 @@ use js::conversions::{ToJSValConvertible, jsstr_to_string};
 use js::gc::{HandleValue, MutableHandleValue};
 use js::jsapi::{Heap, JS_GetLatin1StringCharsAndLength, JSString};
 use js::jsval::StringValue;
-use js::rust::{Runtime, Trace};
+use js::rust::Runtime;
 use malloc_size_of::MallocSizeOfOps;
 use num_traits::{ToPrimitive, Zero};
 use regex::Regex;
@@ -143,27 +143,24 @@ type RootedJSString = RootedTraceableBox<Box<Heap<*mut JSString>>>;
 
 impl HelperPtr for UnrootedJSString {
     fn get(&self) -> *mut JSString {
-        todo!()
-        //(*self).get()
+        Heap::get(self)
     }
 
     fn from_ptr(ptr: *mut JSString) -> Self {
-        todo!()
+        Heap::boxed(ptr)
     }
 }
 
 impl HelperPtr for RootedJSString {
     fn get(&self) -> *mut JSString {
-        todo!()
-        //self.get()
+        Heap::get(self)
     }
 
     fn from_ptr(ptr: *mut JSString) -> Self {
-        todo!()
+        RootedTraceableBox::new(Heap::boxed(ptr))
     }
 }
 
-#[derive(Zeroize)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 /// The main versions of DOMStrings we have, parameterized over the Inner type as it can
 /// be a rooted or unrooted version of a `*mut JSString`
@@ -171,16 +168,51 @@ enum DOMStringType<Inner> {
     /// A simple rust string
     Rust(String),
     /// A JS String stored in mozjs.
-    #[zeroize(skip)]
     JSString(Inner),
     #[cfg(test)]
     /// This is used for testing of the bindings to give
     /// a raw u8 Latin1 encoded string without having a js engine.
     Latin1Vec(Vec<u8>),
-    #[zeroize(skip)] // static strings will never have secrets.
     RustStatic(&'static str),
-    #[zeroize(skip)]
     Atom(AtomTypes),
+}
+
+/// Safety comment:
+///
+/// This method will _not_ trace the pointer if the rust string exists.
+/// The js string could be garbage collected and, hence, violating this
+/// could lead to undefined behavior
+unsafe impl<T: HelperPtr + js::gc::Traceable> js::gc::Traceable for DOMStringType<T> {
+    unsafe fn trace(&self, trc: *mut mozjs::jsapi::JSTracer) {
+        if let DOMStringType::JSString(js_string) = &self {
+            unsafe { js_string.trace(trc) }
+        }
+    }
+}
+
+impl<T: HelperPtr> malloc_size_of::MallocSizeOf for DOMStringType<T> {
+    fn size_of(&self, ops: &mut MallocSizeOfOps) -> usize {
+        match self {
+            DOMStringType::Rust(s) => s.size_of(ops),
+            DOMStringType::JSString(_) => 0,
+            #[cfg(test)]
+            DOMStringType::Latin1Vec(items) => items.size_of(ops),
+            DOMStringType::RustStatic(_) => 0,
+            DOMStringType::Atom(_) => 0,
+        }
+    }
+}
+
+impl<T: HelperPtr> Zeroize for DOMStringType<T> {
+    fn zeroize(&mut self) {
+        match self {
+            DOMStringType::Rust(s) => s.zeroize(),
+            #[cfg(test)]
+            DOMStringType::Latin1Vec(items) => items.zeroize(),
+            DOMStringType::RustStatic(_) | DOMStringType::JSString(_) | DOMStringType::Atom(_) => {
+            },
+        }
+    }
 }
 
 impl DOMStringType<UnrootedJSString> {
@@ -188,8 +220,7 @@ impl DOMStringType<UnrootedJSString> {
         match self {
             DOMStringType::Rust(s) => DOMStringType::Rust(s),
             DOMStringType::JSString(heap) => {
-                todo!("FOO");
-                //DOMStringType::JSString(RootedTraceableBox::from_box(Box::new(heap.get()))
+                DOMStringType::JSString(RootedJSString::from_ptr(heap.get()))
             },
             #[cfg(test)]
             DOMStringType::Latin1Vec(items) => DOMStringType::Latin1Vec(items),
@@ -339,42 +370,6 @@ impl Ord for StringView<'_> {
     }
 }
 
-/// Safety comment:
-///
-/// This method will _not_ trace the pointer if the rust string exists.
-/// The js string could be garbage collected and, hence, violating this
-/// could lead to undefined behavior
-unsafe impl<T: Trace> Trace for DOMStringType<T> {
-    unsafe fn trace(&self, tracer: *mut js::jsapi::JSTracer) {
-        unsafe {
-            match self {
-                DOMStringType::Rust(_s) => {},
-                DOMStringType::JSString(rooted_traceable_box) => rooted_traceable_box.trace(tracer),
-                #[cfg(test)]
-                DOMStringType::Latin1Vec(_s) => {},
-                DOMStringType::RustStatic(_) => {},
-                DOMStringType::Atom(_) => {},
-            }
-        }
-    }
-}
-
-impl<T> malloc_size_of::MallocSizeOf for DOMStringType<T> {
-    fn size_of(&self, ops: &mut MallocSizeOfOps) -> usize {
-        match self {
-            DOMStringType::Rust(s) => s.size_of(ops),
-            DOMStringType::JSString(_rooted_traceable_box) => {
-                // Managed by JS Engine
-                0
-            },
-            #[cfg(test)]
-            DOMStringType::Latin1Vec(s) => s.size_of(ops),
-            DOMStringType::RustStatic(_s) => 0,
-            DOMStringType::Atom(_) => 0,
-        }
-    }
-}
-
 impl<T> std::fmt::Debug for DOMStringType<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -436,8 +431,25 @@ pub type TracedDOMString = GenericDOMString<UnrootedJSString>;
 
 pub type DOMString = GenericDOMString<RootedJSString>;
 
-#[derive(MallocSizeOf, JSTraceable)]
-struct GenericDOMString<T: HelperPtr>(RefCell<DOMStringType<T>>);
+pub struct GenericDOMString<T: HelperPtr>(RefCell<DOMStringType<T>>);
+
+unsafe impl js::gc::Traceable for GenericDOMString<RootedJSString> {
+    unsafe fn trace(&self, trc: *mut mozjs::jsapi::JSTracer) {
+        unsafe { self.0.borrow().trace(trc) }
+    }
+}
+
+unsafe impl js::gc::Traceable for GenericDOMString<UnrootedJSString> {
+    unsafe fn trace(&self, trc: *mut mozjs::jsapi::JSTracer) {
+        unsafe { self.0.borrow().trace(trc) }
+    }
+}
+
+impl<T: HelperPtr> malloc_size_of::MallocSizeOf for GenericDOMString<T> {
+    fn size_of(&self, ops: &mut MallocSizeOfOps) -> usize {
+        self.0.borrow().size_of(ops)
+    }
+}
 
 impl<T: HelperPtr> std::fmt::Debug for GenericDOMString<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -463,26 +475,16 @@ impl<T: HelperPtr> GenericDOMString<T> {
         GenericDOMString::default()
     }
 
-    /// Converts a value to a string and put it into a [`DOMString`].
-    /// If the string can be encoded in latin1, just take the reference
-    /// to the JSString. Otherwise do the conversion to utf8 now.
-    /// <https://webidl.spec.whatwg.org/#js-DOMString>
-    pub fn from_js_string(
-        cx: &mut JSContext,
-        value: HandleValue,
-    ) -> Result<GenericDOMString<T>, DOMStringErrorType> {
-        // Step 1: If V is null
-        // and the conversion is to an IDL type associated
-        // with the [LegacyNullToEmptyString] extended attribute,
-        // then return the DOMString value that represents the empty string.
-        // TODO.
+    /// Creates a DOMString from a `&'static str` reference. More efficient than allocating the string.
+    pub fn from_static(s: &'static str) -> GenericDOMString<T> {
+        GenericDOMString(RefCell::new(DOMStringType::RustStatic(s)))
+    }
+}
 
-        // Step 2: Let x be ? ToString(V).
-        // Step 3: Return the IDL DOMString value that represents the same sequence of
-        // code units as the one the JavaScript String value x represents.
-        // Note: this implementation does not preserve the same sequence of code units.
-        rooted!(&in(cx) let string_ptr = unsafe { js::rust::ToString(cx, value) });
-        unsafe { GenericDOMString::from_raw_js_string(cx, *string_ptr) }
+impl GenericDOMString<UnrootedJSString> {
+    #[cfg_attr(crown, expect(crown::unrooted_must_root))]
+    pub fn root(self) -> GenericDOMString<RootedJSString> {
+        GenericDOMString(RefCell::new(self.0.take().root()))
     }
 
     /// Takes a raw `*mut JSString` and creates a [`DOMString`] out of it. Prefer [`DOMString::from_js_string`] if you have a `HandleValue`.
@@ -495,7 +497,7 @@ impl<T: HelperPtr> GenericDOMString<T> {
     pub unsafe fn from_raw_js_string(
         cx: &JSContext,
         string_ptr: *mut JSString,
-    ) -> Result<GenericDOMString<T>, DOMStringErrorType> {
+    ) -> Result<Self, DOMStringErrorType> {
         if string_ptr.is_null() {
             debug!("ToString failed");
             Err(DOMStringErrorType::JSConversionError)
@@ -514,24 +516,44 @@ impl<T: HelperPtr> GenericDOMString<T> {
         }
     }
 
-    /// Creates a DOMString from a `&'static str` reference. More efficient than allocating the string.
-    pub fn from_static(s: &'static str) -> GenericDOMString<T> {
-        GenericDOMString(RefCell::new(DOMStringType::RustStatic(s)))
-    }
-}
+    /// Converts a value to a string and put it into a [`DOMString`].
+    /// If the string can be encoded in latin1, just take the reference
+    /// to the JSString. Otherwise do the conversion to utf8 now.
+    /// <https://webidl.spec.whatwg.org/#js-DOMString>
+    pub fn from_js_string(
+        cx: &mut JSContext,
+        value: HandleValue,
+    ) -> Result<Self, DOMStringErrorType> {
+        // Step 1: If V is null
+        // and the conversion is to an IDL type associated
+        // with the [LegacyNullToEmptyString] extended attribute,
+        // then return the DOMString value that represents the empty string.
+        // TODO.
 
-impl GenericDOMString<UnrootedJSString> {
-    pub fn traced(self) -> TracedDOMString {
-        GenericDOMString(RefCell::new(self.0.take()))
+        // Step 2: Let x be ? ToString(V).
+        // Step 3: Return the IDL DOMString value that represents the same sequence of
+        // code units as the one the JavaScript String value x represents.
+        // Note: this implementation does not preserve the same sequence of code units.
+        rooted!(&in(cx) let string_ptr = unsafe { js::rust::ToString(cx, value) });
+        unsafe { GenericDOMString::from_raw_js_string(cx, *string_ptr) }
     }
 }
 
 impl GenericDOMString<RootedJSString> {
-    #[cfg_attr(crown, expect(crown::unrooted_must_root))]
-    pub fn root(self) -> DOMString {
-        GenericDOMString(RefCell::new(self.0.take()))
+    pub fn traced(self) -> GenericDOMString<UnrootedJSString> {
+        GenericDOMString(RefCell::new(self.0.take().traced()))
     }
 }
+
+/*
+impl Deref for DOMString {
+    type Target = TracedDOMString;
+
+    fn deref(&self) -> &Self::Target {
+        unsafe { std::mem::transmute(self) }
+    }
+}
+*/
 
 #[derive(Debug)]
 pub enum DOMStringErrorType {
@@ -908,7 +930,7 @@ impl<T: HelperPtr> GenericDOMString<T> {
     }
 
     /// This returns the string in utf8 bytes, i.e., `[u8]` encoded with utf8.
-    pub fn as_bytes<'a>(&'a self, no_gc: &'a NoGC) -> BytesView<'a, UnrootedJSString> {
+    pub fn as_bytes<'a>(&'a self, no_gc: &'a NoGC) -> BytesView<'a, T> {
         // BytesView will just give the raw bytes on dereference.
         // If we are ascii this is the same for latin1 and utf8.
         // Otherwise we convert to rust.
@@ -1075,8 +1097,8 @@ impl<T: HelperPtr> Extend<char> for GenericDOMString<T> {
 impl<T: HelperPtr> ToJSValConvertible for DOMStringType<T> {
     fn to_jsval(&self, cx: &mut JSContext, mut rval: MutableHandleValue) {
         match self {
-            DOMStringType::Rust(ref s) => s.to_jsval(cx, rval),
-            DOMStringType::JSString(ref rooted_traceable_box) => unsafe {
+            DOMStringType::Rust(s) => s.to_jsval(cx, rval),
+            DOMStringType::JSString(rooted_traceable_box) => unsafe {
                 rval.set(StringValue(&*rooted_traceable_box.get()));
             },
             #[cfg(test)]
@@ -1091,7 +1113,7 @@ impl<T: HelperPtr> ToJSValConvertible for DOMStringType<T> {
                     .to_jsval(cx, rval);
             },
             DOMStringType::RustStatic(s) => s.to_jsval(cx, rval),
-            DOMStringType::Atom(ref atom) => atom.as_ref().to_jsval(cx, rval),
+            DOMStringType::Atom(atom) => atom.as_ref().to_jsval(cx, rval),
         };
     }
 }
@@ -1151,7 +1173,7 @@ impl<T: HelperPtr> std::cmp::PartialEq<GenericDOMString<T>> for str {
 }
 
 impl<T: HelperPtr> std::cmp::PartialEq for GenericDOMString<T> {
-    fn eq(&self, other: &DOMStringType<T>) -> bool {
+    fn eq(&self, other: &GenericDOMString<T>) -> bool {
         let no_gc = unsafe { NoGC::new() };
         let result = match (self.encoded_bytes(&no_gc), other.encoded_bytes(&no_gc)) {
             (EncodedBytes::Latin1(bytes), EncodedBytes::Latin1(other_bytes)) => {
@@ -1181,19 +1203,7 @@ impl<T: HelperPtr> std::cmp::PartialEq for GenericDOMString<T> {
     }
 }
 
-impl<T: HelperPtr> std::cmp::PartialEq for GenericDOMString<T> {
-    fn eq(&self, other: &Self) -> bool {
-        *self.0 == *other.0
-    }
-}
-
 impl<T: HelperPtr> std::cmp::Eq for GenericDOMString<T> {}
-
-impl<T: HelperPtr> From<std::string::String> for GenericDOMString<T> {
-    fn from(string: String) -> Self {
-        GenericDOMString(RefCell::new(DOMStringType::Rust(string)))
-    }
-}
 
 /// If you have a static str use the provided `DOMString::from_static`.
 impl<T: HelperPtr> From<&str> for GenericDOMString<T> {
@@ -1228,7 +1238,7 @@ impl<T: HelperPtr> From<GenericDOMString<T>> for Atom {
 
 impl<A: Into<AtomTypes>, T: HelperPtr> From<A> for GenericDOMString<T> {
     fn from(value: A) -> Self {
-        GenericDOMString(RefCell::new(DOMStringType::Atom(value.into)))
+        GenericDOMString(RefCell::new(DOMStringType::Atom(value.into())))
     }
 }
 
@@ -1248,12 +1258,6 @@ impl<T: HelperPtr> From<GenericDOMString<T>> for String {
     }
 }
 
-impl<T: HelperPtr> From<GenericDOMString<T>> for String {
-    fn from(value: GenericDOMString<T>) -> Self {
-        String::from(value.traced())
-    }
-}
-
 #[cfg_attr(crown, expect(crown::unrooted_must_root))]
 impl<T: HelperPtr> From<GenericDOMString<T>> for Vec<u8> {
     fn from(value: GenericDOMString<T>) -> Self {
@@ -1270,15 +1274,9 @@ impl<T: HelperPtr> From<GenericDOMString<T>> for Vec<u8> {
     }
 }
 
-impl<T: HelperPtr> From<GenericDOMString<T>> for Vec<u8> {
-    fn from(value: GenericDOMString<T>) -> Self {
-        Vec::<u8>::from(value.traced())
-    }
-}
-
 impl<T: HelperPtr> From<Cow<'_, str>> for GenericDOMString<T> {
     fn from(value: Cow<'_, str>) -> Self {
-        GenericDOMString(RefCell::new(DOMStringType::Rust(value.into_owned()))).root()
+        GenericDOMString(RefCell::new(DOMStringType::Rust(value.into_owned())))
     }
 }
 
@@ -1386,7 +1384,7 @@ mod tests {
         // Without characters to lowercase, a Latin-1 string isn't converted.
         let mut lowercase = from_latin1(b"data-id\xB2".to_vec());
         lowercase.make_ascii_lowercase();
-        let traced: &TracedDOMString = &lowercase;
+        let traced: &DOMString = &lowercase;
         assert!(matches!(*traced.0.borrow(), DOMStringType::Latin1Vec(_)));
         assert_eq!(&*lowercase.str(), "data-id²");
 

@@ -56,6 +56,7 @@ use malloc_size_of_derive::MallocSizeOf;
 use profile_traits::mem::{Report, ReportKind};
 use profile_traits::path;
 use profile_traits::time::ProfilerCategory;
+use script_bindings::domstring::TracedDOMString;
 use script_bindings::reflector::DomObject;
 use script_bindings::script_runtime::{mark_runtime_dead, runtime_is_alive, temp_cx};
 use script_bindings::settings_stack::run_a_script;
@@ -331,9 +332,10 @@ unsafe extern "C" fn promise_rejection_tracker(
 fn safely_convert_null_to_string(cx: &JSContext, str_: HandleString) -> DOMString {
     unsafe {
         // Non null string is a valid string.
-        DOMString::from_raw_js_string(cx, *str_)
+        TracedDOMString::from_raw_js_string(cx, *str_)
     }
     .unwrap_or_default()
+    .root()
 }
 
 #[expect(unsafe_code)]

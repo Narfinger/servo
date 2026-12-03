@@ -40,6 +40,7 @@ use crate::codegen::Globals::Globals;
 use crate::codegen::InheritTypes::TopTypeId;
 use crate::codegen::PrototypeList::{self, MAX_PROTO_CHAIN_LENGTH, PROTO_OR_IFACE_LENGTH};
 use crate::conversions::{PrototypeCheck, private_from_proto_check};
+use crate::domstring::TracedDOMString;
 use crate::error::throw_invalid_this;
 use crate::interfaces::DomHelpers;
 use crate::js::{
@@ -219,12 +220,12 @@ pub(crate) fn find_enum_value<'a, T>(
     v: HandleValue,
     pairs: &'a [(&'static str, T)],
 ) -> Result<(Option<&'a T>, DOMString), ()> {
-    if let Ok(search) = DOMString::from_js_string(cx, v) {
+    if let Ok(search) = TracedDOMString::from_js_string(cx, v) {
         let result = pairs
             .iter()
             .find(|(key, _)| search == *key)
             .map(|(_, ev)| ev);
-        Ok((result, search))
+        Ok((result, search.root()))
     } else {
         Err(())
     }

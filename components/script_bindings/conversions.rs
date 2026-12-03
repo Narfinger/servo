@@ -28,6 +28,7 @@ use num_traits::Float;
 use crate::JSTraceable;
 use crate::codegen::GenericBindings::EventModifierInitBinding::EventModifierInit;
 use crate::codegen::PrototypeList;
+use crate::domstring::TracedDOMString;
 use crate::error::{Error, Fallible};
 use crate::inheritance::Castable;
 use crate::js::JS_GetProperty;
@@ -83,8 +84,8 @@ impl FromJSValConvertible for DOMString {
         if null_behavior == StringificationBehavior::Empty && value.get().is_null() {
             Ok(ConversionResult::Success(DOMString::new()))
         } else {
-            match DOMString::from_js_string(cx, value) {
-                Ok(domstring) => Ok(ConversionResult::Success(domstring)),
+            match TracedDOMString::from_js_string(cx, value) {
+                Ok(domstring) => Ok(ConversionResult::Success(domstring.root())),
                 Err(_) => Err(()),
             }
         }
@@ -395,9 +396,9 @@ pub fn jsid_to_string(cx: &js::context::JSContext, id: HandleId) -> Option<DOMSt
         let jsstr = id_raw.to_string();
         return Some(unsafe {
             // Safe as `to_string` should always point to a valid JSString.
-            DOMString::from_raw_js_string(cx, jsstr).expect(
+            TracedDOMString::from_raw_js_string(cx, jsstr).expect(
                 "Should always be able to convert a property id that is a string to a DOMString",
-            )
+            ).root()
         });
     }
 

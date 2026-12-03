@@ -20,6 +20,7 @@ use js::rust::{
     Handle as RustHandle, HandleObject as RustHandleObject, MutableHandle as RustMutableHandle,
     MutableHandleObject as RustMutableHandleObject,
 };
+use script_bindings::domstring::TracedDOMString;
 use script_bindings::proxyhandler::set_property_descriptor;
 use script_bindings::str::DOMString;
 
@@ -119,8 +120,9 @@ unsafe extern "C" fn get_own_property_descriptor(
 
     let s = if id.is_string() {
         unsafe {
-            DOMString::from_raw_js_string(&cx, id.to_string())
+            TracedDOMString::from_raw_js_string(&cx, id.to_string())
                 .expect("Should always be able to convert because id is string")
+                .root()
         }
     } else if id.is_int() {
         // If the property key is an integer index, convert it to a String too.
