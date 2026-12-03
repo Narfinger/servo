@@ -436,12 +436,18 @@ pub type TracedDOMString = GenericDOMString<UnrootedJSString>;
 
 pub type DOMString = GenericDOMString<RootedJSString>;
 
-#[derive(Clone, Default, MallocSizeOf, JSTraceable)]
+#[derive(MallocSizeOf, JSTraceable)]
 struct GenericDOMString<T: HelperPtr>(RefCell<DOMStringType<T>>);
 
 impl<T: HelperPtr> std::fmt::Debug for GenericDOMString<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("DOMString").field(&*self.0.borrow()).finish()
+    }
+}
+
+impl<T: HelperPtr> Default for GenericDOMString<T> {
+    fn default() -> Self {
+        Self(Default::default())
     }
 }
 
@@ -453,8 +459,8 @@ impl<T: HelperPtr> Clone for GenericDOMString<T> {
 
 impl<T: HelperPtr> GenericDOMString<T> {
     /// Creates a new `DOMString`.
-    pub fn new() -> DOMString {
-        TracedDOMString::default().root()
+    pub fn new() -> GenericDOMString<T> {
+        GenericDOMString::default()
     }
 
     /// Converts a value to a string and put it into a [`DOMString`].
@@ -464,7 +470,7 @@ impl<T: HelperPtr> GenericDOMString<T> {
     pub fn from_js_string(
         cx: &mut JSContext,
         value: HandleValue,
-    ) -> Result<DOMString, DOMStringErrorType> {
+    ) -> Result<GenericDOMString<T>, DOMStringErrorType> {
         // Step 1: If V is null
         // and the conversion is to an IDL type associated
         // with the [LegacyNullToEmptyString] extended attribute,
@@ -476,7 +482,7 @@ impl<T: HelperPtr> GenericDOMString<T> {
         // code units as the one the JavaScript String value x represents.
         // Note: this implementation does not preserve the same sequence of code units.
         rooted!(&in(cx) let string_ptr = unsafe { js::rust::ToString(cx, value) });
-        unsafe { DOMString::from_raw_js_string(cx, *string_ptr) }
+        unsafe { GenericDOMString::from_raw_js_string(cx, *string_ptr) }
     }
 
     /// Takes a raw `*mut JSString` and creates a [`DOMString`] out of it. Prefer [`DOMString::from_js_string`] if you have a `HandleValue`.
@@ -489,7 +495,7 @@ impl<T: HelperPtr> GenericDOMString<T> {
     pub unsafe fn from_raw_js_string(
         cx: &JSContext,
         string_ptr: *mut JSString,
-    ) -> Result<DOMString, DOMStringErrorType> {
+    ) -> Result<GenericDOMString<T>, DOMStringErrorType> {
         if string_ptr.is_null() {
             debug!("ToString failed");
             Err(DOMStringErrorType::JSConversionError)
@@ -504,17 +510,26 @@ impl<T: HelperPtr> GenericDOMString<T> {
                     jsstr_to_string(cx, NonNull::new(string_ptr).unwrap())
                 })
             };
-            Ok(TracedDOMString(RefCell::new(inner)).root())
+            Ok(GenericDOMString(RefCell::new(inner)))
         }
     }
 
     /// Creates a DOMString from a `&'static str` reference. More efficient than allocating the string.
-    pub fn from_static(s: &'static str) -> DOMString {
-        TracedDOMString(RefCell::new(DOMStringType::RustStatic(s))).root()
+    pub fn from_static(s: &'static str) -> GenericDOMString<T> {
+        GenericDOMString(RefCell::new(DOMStringType::RustStatic(s)))
     }
+}
 
+impl GenericDOMString<UnrootedJSString> {
     pub fn traced(self) -> TracedDOMString {
-        TracedDOMString(RefCell::new(self.0.take().traced()))
+        GenericDOMString(RefCell::new(self.0.take()))
+    }
+}
+
+impl GenericDOMString<RootedJSString> {
+    #[cfg_attr(crown, expect(crown::unrooted_must_root))]
+    pub fn root(self) -> DOMString {
+        GenericDOMString(RefCell::new(self.0.take()))
     }
 }
 
@@ -523,18 +538,13 @@ pub enum DOMStringErrorType {
     JSConversionError,
 }
 
-impl From<String> for TracedDOMString {
+impl<T: HelperPtr> From<String> for GenericDOMString<T> {
     fn from(string: String) -> Self {
-        TracedDOMString(RefCell::new(DOMStringType::Rust(string)))
+        GenericDOMString(RefCell::new(DOMStringType::Rust(string)))
     }
 }
 
-impl TracedDOMString {
-    #[cfg_attr(crown, expect(crown::unrooted_must_root))]
-    pub fn root(self) -> DOMString {
-        DOMString(RefCell::new(self.0.take().root()))
-    }
-
+impl<T: HelperPtr> GenericDOMString<T> {
     /// Transforms the internal storage of this [`DOMString`] into a Rust string if it is not
     /// yet one. This will make a copy of the underlying string data.
     fn ensure_rust_string(&self) -> RefMut<'_, String> {
@@ -724,8 +734,8 @@ impl TracedDOMString {
             self.parse_floating_point_number().is_some()
     }
 
-    pub fn parse<T: FromStr>(&self) -> Result<T, <T as FromStr>::Err> {
-        self.str().parse::<T>()
+    pub fn parse<F: FromStr>(&self) -> Result<F, <F as FromStr>::Err> {
+        self.str().parse::<F>()
     }
 
     /// <https://html.spec.whatwg.org/multipage/#rules-for-parsing-floating-point-number-values>
@@ -771,12 +781,11 @@ impl TracedDOMString {
     }
 
     #[cfg_attr(crown, expect(crown::unrooted_must_root))]
-    pub fn replace(self, needle: &str, replace_char: &str) -> DOMString {
+    pub fn replace(self, needle: &str, replace_char: &str) -> GenericDOMString<T> {
         let new_string = self.str().to_owned();
-        TracedDOMString(RefCell::new(DOMStringType::Rust(
+        GenericDOMString(RefCell::new(DOMStringType::Rust(
             new_string.replace(needle, replace_char),
         )))
-        .root()
     }
 
     /// Pattern is not yet stable in rust, hence, we need different methods for str and char
@@ -1045,28 +1054,20 @@ impl<T: HelperPtr> Deref for BytesView<'_, T> {
     }
 }
 
-impl Ord for TracedDOMString {
+impl<T: HelperPtr> Ord for GenericDOMString<T> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.str().cmp(&other.str())
     }
 }
 
-impl PartialOrd for TracedDOMString {
+impl<T: HelperPtr> PartialOrd for GenericDOMString<T> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         self.str().partial_cmp(&other.str())
     }
 }
 
-/*
-impl PartialOrd for DOMString {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        self.0.partial_cmp(&other.0)
-    }
-}
- */
-
-impl Extend<char> for TracedDOMString {
-    fn extend<T: IntoIterator<Item = char>>(&mut self, iter: T) {
+impl<T: HelperPtr> Extend<char> for GenericDOMString<T> {
+    fn extend<C: IntoIterator<Item = char>>(&mut self, iter: C) {
         self.0.borrow_mut().ensure_rust_string().extend(iter)
     }
 }
@@ -1095,43 +1096,25 @@ impl<T: HelperPtr> ToJSValConvertible for DOMStringType<T> {
     }
 }
 
-impl ToJSValConvertible for DOMString {
+impl<T: HelperPtr> ToJSValConvertible for GenericDOMString<T> {
     fn to_jsval(&self, cx: &mut JSContext, rval: MutableHandleValue) {
         self.0.borrow().to_jsval(cx, rval);
     }
 }
 
-impl ToJSValConvertible for TracedDOMString {
-    fn to_jsval(&self, cx: &mut JSContext, rval: MutableHandleValue) {
-        self.0.borrow().to_jsval(cx, rval);
-    }
-}
-
-impl std::hash::Hash for TracedDOMString {
+impl<T: HelperPtr> std::hash::Hash for GenericDOMString<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.str().hash(state);
     }
 }
 
-impl std::hash::Hash for DOMString {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.str().hash(state);
-    }
-}
-
-impl std::fmt::Display for TracedDOMString {
+impl<T: HelperPtr> std::fmt::Display for GenericDOMString<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self.str().deref(), f)
     }
 }
 
-impl std::fmt::Display for DOMString {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self.0.borrow().str().deref(), f)
-    }
-}
-
-impl std::cmp::PartialEq<str> for TracedDOMString {
+impl<T: HelperPtr> std::cmp::PartialEq<str> for GenericDOMString<T> {
     fn eq(&self, other: &str) -> bool {
         if other.is_ascii() {
             // This is safe as the bytes do not leave this function and no GC can happen.
@@ -1143,61 +1126,31 @@ impl std::cmp::PartialEq<str> for TracedDOMString {
     }
 }
 
-impl std::cmp::PartialEq<str> for DOMString {
-    fn eq(&self, other: &str) -> bool {
-        self.0.borrow().eq(other)
-    }
-}
-
-impl std::cmp::PartialEq<&str> for TracedDOMString {
+impl<T: HelperPtr> std::cmp::PartialEq<&str> for GenericDOMString<T> {
     fn eq(&self, other: &&str) -> bool {
         self.eq(*other)
     }
 }
 
-impl std::cmp::PartialEq<&str> for DOMString {
-    fn eq(&self, other: &&str) -> bool {
-        self.0.eq(*other)
-    }
-}
-
-impl std::cmp::PartialEq<String> for TracedDOMString {
+impl<T: HelperPtr> std::cmp::PartialEq<String> for GenericDOMString<T> {
     fn eq(&self, other: &String) -> bool {
         self.eq(other.as_str())
     }
 }
 
-impl std::cmp::PartialEq<String> for DOMString {
-    fn eq(&self, other: &String) -> bool {
-        self.0.eq(other.as_str())
-    }
-}
-
-impl std::cmp::PartialEq<TracedDOMString> for String {
-    fn eq(&self, other: &TracedDOMString) -> bool {
+impl<T: HelperPtr> std::cmp::PartialEq<GenericDOMString<T>> for String {
+    fn eq(&self, other: &GenericDOMString<T>) -> bool {
         other.eq(self)
     }
 }
 
-impl std::cmp::PartialEq<DOMString> for String {
-    fn eq(&self, other: &DOMString) -> bool {
-        other.0.eq(self)
-    }
-}
-
-impl std::cmp::PartialEq<TracedDOMString> for str {
-    fn eq(&self, other: &TracedDOMString) -> bool {
+impl<T: HelperPtr> std::cmp::PartialEq<GenericDOMString<T>> for str {
+    fn eq(&self, other: &GenericDOMString<T>) -> bool {
         other.eq(self)
     }
 }
 
-impl std::cmp::PartialEq<DOMString> for str {
-    fn eq(&self, other: &DOMString) -> bool {
-        other.0.eq(self)
-    }
-}
-
-impl<T: HelperPtr> std::cmp::PartialEq for DOMStringType<T> {
+impl<T: HelperPtr> std::cmp::PartialEq for GenericDOMString<T> {
     fn eq(&self, other: &DOMStringType<T>) -> bool {
         let no_gc = unsafe { NoGC::new() };
         let result = match (self.encoded_bytes(&no_gc), other.encoded_bytes(&no_gc)) {
@@ -1228,80 +1181,60 @@ impl<T: HelperPtr> std::cmp::PartialEq for DOMStringType<T> {
     }
 }
 
-impl std::cmp::PartialEq for DOMString {
+impl<T: HelperPtr> std::cmp::PartialEq for GenericDOMString<T> {
     fn eq(&self, other: &Self) -> bool {
         *self.0 == *other.0
     }
 }
 
-impl std::cmp::Eq for TracedDOMString {}
+impl<T: HelperPtr> std::cmp::Eq for GenericDOMString<T> {}
 
-impl std::cmp::Eq for DOMString {}
-
-impl From<std::string::String> for DOMString {
+impl<T: HelperPtr> From<std::string::String> for GenericDOMString<T> {
     fn from(string: String) -> Self {
-        TracedDOMString(RefCell::new(DOMStringType::Rust(string))).root()
+        GenericDOMString(RefCell::new(DOMStringType::Rust(string)))
     }
 }
 
 /// If you have a static str use the provided `DOMString::from_static`.
-impl From<&str> for DOMString {
+impl<T: HelperPtr> From<&str> for GenericDOMString<T> {
     fn from(string: &str) -> Self {
         String::from(string).into()
     }
 }
 
-impl From<DOMString> for LocalName {
-    fn from(dom_string: DOMString) -> LocalName {
+impl<T: HelperPtr> From<GenericDOMString<T>> for LocalName {
+    fn from(dom_string: GenericDOMString<T>) -> LocalName {
         dom_string.with_str_reference(|string| LocalName::from(string))
     }
 }
 
-impl From<&DOMString> for LocalName {
-    fn from(dom_string: &DOMString) -> LocalName {
+impl<T: HelperPtr> From<&GenericDOMString<T>> for LocalName {
+    fn from(dom_string: &GenericDOMString<T>) -> LocalName {
         dom_string.with_str_reference(|string| LocalName::from(string))
     }
 }
 
-impl From<DOMString> for Namespace {
-    fn from(dom_string: DOMString) -> Namespace {
+impl<T: HelperPtr> From<GenericDOMString<T>> for Namespace {
+    fn from(dom_string: GenericDOMString<T>) -> Namespace {
         dom_string.with_str_reference(|string| Namespace::from(string))
     }
 }
 
-impl From<DOMString> for Atom {
-    fn from(dom_string: DOMString) -> Atom {
+impl<T: HelperPtr> From<GenericDOMString<T>> for Atom {
+    fn from(dom_string: GenericDOMString<T>) -> Atom {
         dom_string.with_str_reference(|string| Atom::from(string))
     }
 }
 
-impl From<LocalName> for TracedDOMString {
-    fn from(value: LocalName) -> Self {
-        TracedDOMString(RefCell::new(DOMStringType::Atom(value.into())))
-    }
-}
-
-impl From<stylo_atoms::Atom> for TracedDOMString {
-    fn from(value: stylo_atoms::Atom) -> Self {
-        TracedDOMString(RefCell::new(DOMStringType::Atom(value.into())))
-    }
-}
-
-impl From<web_atoms::Namespace> for TracedDOMString {
-    fn from(value: web_atoms::Namespace) -> Self {
-        TracedDOMString(RefCell::new(DOMStringType::Atom(value.into())))
-    }
-}
-
-impl From<web_atoms::Prefix> for TracedDOMString {
-    fn from(value: web_atoms::Prefix) -> Self {
-        TracedDOMString(RefCell::new(DOMStringType::Atom(value.into())))
+impl<A: Into<AtomTypes>, T: HelperPtr> From<A> for GenericDOMString<T> {
+    fn from(value: A) -> Self {
+        GenericDOMString(RefCell::new(DOMStringType::Atom(value.into)))
     }
 }
 
 #[cfg_attr(crown, expect(crown::unrooted_must_root))]
-impl From<TracedDOMString> for String {
-    fn from(val: TracedDOMString) -> Self {
+impl<T: HelperPtr> From<GenericDOMString<T>> for String {
+    fn from(val: GenericDOMString<T>) -> Self {
         val.ensure_rust_string();
         let inner = val.0.take();
         match inner {
@@ -1315,15 +1248,15 @@ impl From<TracedDOMString> for String {
     }
 }
 
-impl From<DOMString> for String {
-    fn from(value: DOMString) -> Self {
+impl<T: HelperPtr> From<GenericDOMString<T>> for String {
+    fn from(value: GenericDOMString<T>) -> Self {
         String::from(value.traced())
     }
 }
 
 #[cfg_attr(crown, expect(crown::unrooted_must_root))]
-impl From<TracedDOMString> for Vec<u8> {
-    fn from(value: TracedDOMString) -> Self {
+impl<T: HelperPtr> From<GenericDOMString<T>> for Vec<u8> {
+    fn from(value: GenericDOMString<T>) -> Self {
         value.ensure_rust_string();
         let inner = value.0.take();
         match inner {
@@ -1337,27 +1270,21 @@ impl From<TracedDOMString> for Vec<u8> {
     }
 }
 
-impl From<DOMString> for Vec<u8> {
-    fn from(value: DOMString) -> Self {
+impl<T: HelperPtr> From<GenericDOMString<T>> for Vec<u8> {
+    fn from(value: GenericDOMString<T>) -> Self {
         Vec::<u8>::from(value.traced())
     }
 }
 
-impl From<Cow<'_, str>> for DOMString {
+impl<T: HelperPtr> From<Cow<'_, str>> for GenericDOMString<T> {
     fn from(value: Cow<'_, str>) -> Self {
-        TracedDOMString(RefCell::new(DOMStringType::Rust(value.into_owned()))).root()
+        GenericDOMString(RefCell::new(DOMStringType::Rust(value.into_owned()))).root()
     }
 }
 
-impl Zeroize for TracedDOMString {
+impl<T: HelperPtr> Zeroize for GenericDOMString<T> {
     fn zeroize(&mut self) {
         self.0.get_mut().zeroize();
-    }
-}
-
-impl Zeroize for DOMString {
-    fn zeroize(&mut self) {
-        self.0.zeroize()
     }
 }
 
