@@ -116,6 +116,9 @@ jobs:
         if: ${{ inputs.wpt-sync-from-upstream }}
         run: |
           etc/ci/wpt-image/run.sh ./mach update-wpt --sync --patch
+      - name: Making wrapper script
+        run: |
+          echo "#!/bin/bash\nsystemd-run --scope --user -p MemoryMax=500M ${{ inputs.binary-path }}/servoshell-real $@" > /tmp/runner.sh
       - name: Run tests
         run: |
           mkdir -p wpt-filtered-logs/linux
@@ -130,7 +133,7 @@ jobs:
           sleep 2
           [[ "$(docker inspect --format '{{.State.Running}}' earlyoom)" == true ]]
           etc/ci/wpt-image/run.sh ./mach test-wpt \
-            --bin ${{ inputs.binary-path }} \
+            --bin /tmp/runner.sh} \
             $WPT_ALWAYS_SUCCEED_ARG \
             --profile ${{ inputs.profile }} --processes $((nproc * ${{ runner.environment == 'self-hosted' && 2 || 1 }})) --timeout-multiplier 2 \
             --total-chunks ${{ needs.runner-select.outputs.selected-runner-count }} --this-chunk ${{ matrix.chunk_id }} \
