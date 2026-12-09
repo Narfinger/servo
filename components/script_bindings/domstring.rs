@@ -8,6 +8,7 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::default::Default;
 use std::ops::{Deref, DerefMut};
 use std::ptr::{self, NonNull};
+use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::LazyLock;
 use std::{fmt, slice, str};
@@ -132,22 +133,31 @@ impl AsRef<str> for AtomTypes {
     }
 }
 
-#[derive(Zeroize)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
 enum DOMStringType {
     /// A simple rust string
-    Rust(String),
+    Rust(Rc<String>),
     /// A JS String stored in mozjs.
-    #[zeroize(skip)]
     JSString(Box<Heap<*mut JSString>>),
     #[cfg(test)]
     /// This is used for testing of the bindings to give
     /// a raw u8 Latin1 encoded string without having a js engine.
-    Latin1Vec(Vec<u8>),
-    #[zeroize(skip)] // static strings will never have secrets.
+    Latin1Vec(Rc<Vec<u8>>),
     RustStatic(&'static str),
-    #[zeroize(skip)]
     Atom(AtomTypes),
+}
+
+impl Zeroize for DOMStringType {
+    fn zeroize(&mut self) {
+        match self {
+            DOMStringType::Rust(s) => Rc::make_mut(s).zeroize(),
+            DOMStringType::JSString(heap) => {},
+            #[cfg(test)]
+            DOMStringType::Latin1Vec(items) => Rc::make_mut(items).zeroize(),
+            DOMStringType::RustStatic(_) => {},
+            DOMStringType::Atom(atom_types) => {},
+        }
+    }
 }
 
 impl Clone for DOMStringType {
@@ -194,7 +204,7 @@ impl DOMStringType {
 
     fn ensure_rust_string(&mut self) -> &mut String {
         let new_string = match self {
-            DOMStringType::Rust(string) => return string,
+            DOMStringType::Rust(string) => return Rc::make_mut(string),
             DOMStringType::JSString(rooted_traceable_box) => {
                 let cx = unsafe { JSContext::get_from_thread() };
                 let cx = cx.as_ref().expect("JS runtime has shut down");
@@ -215,7 +225,7 @@ impl DOMStringType {
             DOMStringType::RustStatic(s) => s.to_owned(),
             DOMStringType::Atom(s) => s.as_ref().to_owned(),
         };
-        *self = DOMStringType::Rust(new_string);
+        *self = DOMStringType::Rust(Rc::new(new_string));
         self.ensure_rust_string()
     }
 }
@@ -453,9 +463,9 @@ impl DOMString {
                 DOMStringType::JSString(h)
             } else {
                 // We need to convert the string anyway as it is not just latin1
-                DOMStringType::Rust(unsafe {
+                DOMStringType::Rust(Rc::new(unsafe {
                     jsstr_to_string(cx, NonNull::new(string_ptr).unwrap())
-                })
+                }))
             };
             Ok(TracedDOMString(RefCell::new(inner)).root())
         }
@@ -482,7 +492,7 @@ pub enum DOMStringErrorType {
 
 impl From<String> for TracedDOMString {
     fn from(string: String) -> Self {
-        TracedDOMString(RefCell::new(DOMStringType::Rust(string)))
+        TracedDOMString(RefCell::new(DOMStringType::Rust(Rc::new(string))))
     }
 }
 
@@ -562,10 +572,10 @@ impl TracedDOMString {
     pub fn clear(&mut self) {
         let mut inner = self.0.borrow_mut();
         let DOMStringType::Rust(string) = &mut *inner else {
-            *inner = DOMStringType::Rust(String::new());
+            *inner = DOMStringType::Rust(Rc::new(String::new()));
             return;
         };
-        string.clear();
+        Rc::make_mut(string).clear();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -696,7 +706,7 @@ impl TracedDOMString {
             // [tc39] Step 2: If x is either +0 or -0, return "0".
             let parsed_value = if val.is_zero() { 0.0_f64 } else { val };
 
-            *self.0.borrow_mut() = DOMStringType::Rust(parsed_value.to_string());
+            *self.0.borrow_mut() = DOMStringType::Rust(Rc::new(parsed_value.to_string()));
         }
     }
 
@@ -730,9 +740,9 @@ impl TracedDOMString {
     #[cfg_attr(crown, expect(crown::unrooted_must_root))]
     pub fn replace(self, needle: &str, replace_char: &str) -> DOMString {
         let new_string = self.str().to_owned();
-        TracedDOMString(RefCell::new(DOMStringType::Rust(
+        TracedDOMString(RefCell::new(DOMStringType::Rust(Rc::new(
             new_string.replace(needle, replace_char),
-        )))
+        ))))
         .root()
     }
 
@@ -1190,7 +1200,7 @@ impl std::cmp::Eq for DOMString {}
 
 impl From<std::string::String> for DOMString {
     fn from(string: String) -> Self {
-        TracedDOMString(RefCell::new(DOMStringType::Rust(string))).root()
+        TracedDOMString(RefCell::new(DOMStringType::Rust(Rc::new(string)))).root()
     }
 }
 
@@ -1263,10 +1273,12 @@ impl From<TracedDOMString> for String {
         val.ensure_rust_string();
         let inner = val.0.take();
         match inner {
-            DOMStringType::Rust(s) => s,
+            DOMStringType::Rust(s) => Rc::unwrap_or_clone(s),
             DOMStringType::JSString(_) => unreachable!(),
             #[cfg(test)]
-            DOMStringType::Latin1Vec(items) => String::from_utf8(items).expect("Not valid latin1"),
+            DOMStringType::Latin1Vec(items) => {
+                String::from_utf8(Rc::unwrap_or_clone(items)).expect("Not valid latin1")
+            },
             DOMStringType::RustStatic(s) => s.to_owned(),
             DOMStringType::Atom(s) => s.as_ref().to_owned(),
         }
@@ -1285,10 +1297,10 @@ impl From<TracedDOMString> for Vec<u8> {
         value.ensure_rust_string();
         let inner = value.0.take();
         match inner {
-            DOMStringType::Rust(s) => s.into_bytes(),
+            DOMStringType::Rust(s) => Rc::unwrap_or_clone(s).into_bytes(),
             DOMStringType::JSString(_) => unreachable!(),
             #[cfg(test)]
-            DOMStringType::Latin1Vec(items) => items,
+            DOMStringType::Latin1Vec(items) => Rc::unwrap_or_clone(items),
             DOMStringType::RustStatic(_) => unreachable!(),
             DOMStringType::Atom(_) => unreachable!(),
         }
@@ -1303,7 +1315,10 @@ impl From<DOMString> for Vec<u8> {
 
 impl From<Cow<'_, str>> for DOMString {
     fn from(value: Cow<'_, str>) -> Self {
-        TracedDOMString(RefCell::new(DOMStringType::Rust(value.into_owned()))).root()
+        TracedDOMString(RefCell::new(DOMStringType::Rust(Rc::new(
+            value.into_owned(),
+        ))))
+        .root()
     }
 }
 
@@ -1396,7 +1411,7 @@ mod tests {
     const LATIN1_POWER2: u8 = 0xB2;
 
     fn from_latin1(l1vec: Vec<u8>) -> DOMString {
-        TracedDOMString(RefCell::new(DOMStringType::Latin1Vec(l1vec))).root()
+        TracedDOMString(RefCell::new(DOMStringType::Latin1Vec(Rc::new(l1vec)))).root()
     }
 
     #[test]
