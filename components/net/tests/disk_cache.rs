@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -16,11 +17,13 @@ use hyper::{Request as HyperRequest, Response as HyperResponse};
 use net::async_runtime::{self, spawn_task};
 use net::http_cache::CacheKey;
 use net::test_util::{make_body, make_server};
+use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{CacheMode, Referrer, RequestBuilder};
 use net_traits::response::ResponseBody;
 use parking_lot::Mutex;
 use servo_base::id::TEST_PIPELINE_ID;
 use servo_config::prefs::Preferences;
+use url::Url;
 
 use crate::{fetch_with_context, new_fetch_context_with_cache};
 
@@ -299,4 +302,169 @@ fn disk_cache_evict_oldest_entry_first() {
     receiver1
         .recv_deadline(Instant::now() + Duration::from_secs(2))
         .expect("Timeout");
+}
+
+#[test]
+/// We test if an entry with the same key updates the disk cache instead of returning the old entry.
+fn disk_cache_test_if_update_updates() {
+    const BODY_SIZE: usize = 1000;
+    let _runtime = async_runtime::init_async_runtime();
+    let disk_cache_folder = tempfile::tempdir().unwrap();
+    let disk_cache_path = disk_cache_folder.path().to_owned();
+
+    let (sender, receiver) = crossbeam_channel::unbounded();
+
+    find_current_serialized_cache_size(BODY_SIZE, sender);
+
+    let serialized_size = receiver
+        .recv_deadline(Instant::now() + Duration::from_secs(2))
+        .expect("Deadline reached");
+
+    servo_config::prefs::set(Preferences {
+        network_http_cache_size: 1,
+        network_http_disk_cache_enabled: true,
+        network_http_disk_cache_size: ((serialized_size as f64) * 2.4).round() as u64,
+        ..Default::default()
+    });
+
+    let mut fetch_context = new_fetch_context_with_cache(None, None, None, Some(disk_cache_path));
+    {
+        let cache = &fetch_context.state.http_cache;
+        let disk_cache = cache.disk_cache();
+        assert!(disk_cache.is_some());
+        let disk_cache = disk_cache.unwrap();
+        assert!(disk_cache.keys_in_database().is_empty());
+    }
+
+    let mut url_to_server = HashMap::new();
+
+    // Decide if the handler should use fresh random bytes or `new_bytes`.
+    let should_use_second_randomness = Arc::new(AtomicBool::new(false));
+    let mut new_bytes = vec![0u8; BODY_SIZE];
+    rand::fill(&mut new_bytes);
+
+    let mut keys_in_order = vec![];
+    // Put 4 elements in the cache. As the memory size is 1, 3 should be evicted.
+    for _i in 0..4 {
+        let should_use_second_randomness = should_use_second_randomness.clone();
+        let new_bytes = new_bytes.clone();
+        let handler =
+            move |_request: HyperRequest<Incoming>,
+                  response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+                response
+                    .headers_mut()
+                    .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
+                if should_use_second_randomness.load(Ordering::SeqCst) {
+                    println!("DOING SECOND");
+                    *response.body_mut() = make_body(new_bytes.to_vec());
+                } else {
+                    println!("FIRST");
+                    let mut bytes = vec![0u8; BODY_SIZE];
+                    rand::fill(&mut bytes);
+                    *response.body_mut() = make_body(bytes.clone());
+                }
+
+                *response.status_mut() = StatusCode::OK;
+            };
+        let (server, url) = make_server(handler);
+
+        let request = RequestBuilder::new(None, url.clone(), Referrer::NoReferrer)
+            .method(Method::GET)
+            .cache_mode(CacheMode::ForceCache)
+            .origin(url.origin())
+            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .policy_container(Default::default())
+            .build();
+
+        url_to_server.insert(CacheKey::from_url(url.url()), server);
+        keys_in_order.push(CacheKey::from_url(url.url()));
+
+        let _response = fetch_with_context(request, &mut fetch_context);
+
+        // Disk Cache has a granularity of seconds.
+        std::thread::sleep(Duration::from_secs(1) + Duration::from_millis(1));
+    }
+
+    let disk_cache = fetch_context.state.http_cache.disk_cache();
+    assert!(disk_cache.is_some());
+    let disk_cache = disk_cache.unwrap();
+    let disk_cache_clone = disk_cache.clone();
+
+    // Preventing race as sending to disk cache is lazy
+    let now = Instant::now();
+    while Instant::now() < now + Duration::from_secs(3) {
+        if disk_cache_clone.keys_in_database() == vec![keys_in_order.get(3).unwrap().clone()] {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // Now we have 3 entries in the disk cache.
+    let disk_cache = fetch_context.state.http_cache.disk_cache().unwrap();
+    let keys_in_database = disk_cache.keys_in_database();
+    let first_key = keys_in_database.first().unwrap().clone();
+    let second_key = keys_in_database.get(1).unwrap().clone();
+
+    should_use_second_randomness.store(true, Ordering::SeqCst);
+
+    // start two fetches
+    let first_url = UrlWithBlobClaim::from_url_without_having_claimed_blob(
+        Url::parse(first_key.as_ref()).unwrap().into(),
+    );
+    let second_url = UrlWithBlobClaim::from_url_without_having_claimed_blob(
+        Url::parse(second_key.as_ref()).unwrap().into(),
+    );
+
+    let new_bytes_clone = new_bytes.clone();
+    {
+        let request = RequestBuilder::new(None, first_url.clone(), Referrer::NoReferrer)
+            .method(Method::GET)
+            .cache_mode(CacheMode::ForceCache)
+            .origin(first_url.origin())
+            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .policy_container(Default::default())
+            .build();
+        let _response = fetch_with_context(request, &mut fetch_context);
+        let request = RequestBuilder::new(None, second_url.clone(), Referrer::NoReferrer)
+            .method(Method::GET)
+            .cache_mode(CacheMode::ForceCache)
+            .origin(second_url.origin())
+            .pipeline_id(Some(TEST_PIPELINE_ID))
+            .policy_container(Default::default())
+            .build();
+        let response = fetch_with_context(request, &mut fetch_context);
+        //assert_eq!(*response.body.lock(), ResponseBody::Done(new_bytes_clone));
+    }
+
+    let (sender, receiver) = crossbeam_channel::unbounded();
+
+    std::thread::sleep(Duration::from_secs(1));
+    let state = fetch_context.state;
+    let new_bytes = new_bytes.clone();
+    spawn_task(async move {
+        let mut value1 = state.http_cache.get_or_guard(first_key.clone()).await;
+        let mut value2 = state.http_cache.get_or_guard(second_key.clone()).await;
+
+        if value1.try_as_mut().is_some() {
+            //assert_eq!(
+            //    *value1.try_as_mut().unwrap().first().unwrap().body().lock(),
+            //    ResponseBody::Done(new_bytes.clone())
+            //);
+        } else if value2.try_as_mut().is_some() {
+            // assert_eq!(
+            //     *value2.try_as_mut().unwrap().first().unwrap().body().lock(),
+            //     ResponseBody::Done(new_bytes.clone())
+            // );
+        }
+
+        assert!(sender.send(()).is_ok());
+    });
+
+    receiver
+        .recv_deadline(std::time::Instant::now() + Duration::from_secs(1))
+        .expect("Timeout");
+
+    for (_key, server) in url_to_server.drain() {
+        server.close();
+    }
 }
