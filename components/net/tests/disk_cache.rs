@@ -307,6 +307,10 @@ fn disk_cache_evict_oldest_entry_first() {
 #[test]
 /// We test if an entry with the same key updates the disk cache instead of returning the old entry.
 fn disk_cache_test_if_update_updates() {
+    panic!("I THINK THIS TEST DOES NOT MAKE SENSE AS NO TIME THE SAME URL CAN BE IN CACHE. Perhaps this would work for partial but I don't know how these work.")
+
+
+
     const BODY_SIZE: usize = 1000;
     let _runtime = async_runtime::init_async_runtime();
     let disk_cache_folder = tempfile::tempdir().unwrap();
